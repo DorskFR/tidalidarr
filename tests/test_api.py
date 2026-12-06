@@ -8,6 +8,7 @@ from aiohttp import ClientSession
 from starlette.requests import Request
 from starlette.responses import Response
 
+from tests.fakes import FakeClock
 from tidalidarr import api
 from tidalidarr.grabs import GrabStatus, GrabStore
 from tidalidarr.tidal.client import TidalClient
@@ -56,7 +57,8 @@ def _run(test: Callable[[TidalClient], Awaitable[None]], tmp_path: Path) -> None
     async def run() -> None:
         async with ClientSession() as session:
             config = TidalConfig(client_id="id", client_secret="secret", download_path=tmp_path)  # noqa: S106
-            client = TidalClient(config, session, GrabStore())
+            clock = FakeClock()
+            client = TidalClient(config, session, GrabStore(clock=clock), clock=clock)
             client._auth_state = client._auth_state.LOGGED_IN  # noqa: SLF001
             await test(client)
 

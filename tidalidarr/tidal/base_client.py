@@ -14,6 +14,7 @@ from tenacity import (
     wait_fixed,
 )
 
+from tidalidarr.clock import Clock, SystemClock
 from tidalidarr.tidal.models import (
     AssetPresentation,
     AudioQuality,
@@ -32,8 +33,9 @@ logger = logging.getLogger(__name__)
 
 
 class TidalBaseClient:
-    def __init__(self, config: TidalConfig, session: ClientSession) -> None:
+    def __init__(self, config: TidalConfig, session: ClientSession, clock: Clock | None = None) -> None:
         self._config = config
+        self._clock = clock or SystemClock()
         self._session = session
         self._token: TidalToken | None = None
         self._auth_state: AuthState = AuthState.UNAUTHENTICATED
@@ -88,8 +90,7 @@ class TidalBaseClient:
             params = (params or {}) | {"countryCode": self._config.country_code}
             headers = (headers or {}) | {"Authorization": f"Bearer {self._token.access_token}"}
 
-        # Cheap rate limit to avoid restriction
-        await jitter_sleep(self._config.sleep_between_requests)
+        await jitter_sleep(self._clock, self._config.sleep_between_requests)
         return await self._session.request(
             method,
             str(url),
@@ -177,7 +178,7 @@ class TidalBaseClient:
 
     def _save_token(self, token: TidalToken) -> None:
         with self._config.token_path.open(mode="w", encoding="utf-8") as p:
-            json.dump(token.dict(), p)
+            json.dump(token.model_dump(), p)
         logging.info(f"💾 Token saved to {self._config.token_path}")
 
     async def _verify_access_token(self) -> None:
@@ -267,7 +268,7 @@ class TidalBaseClient:
                 url, data=body, auth=BasicAuth(self._config.client_id, self._config.client_secret)
             )
             content = await resp.json()
-            self._token = TidalToken(**(self._token.dict() | content))
+            self._token = TidalToken(**(self._token.model_dump() | content))
             self._save_token(self._token)
             logger.info("♻️ Refreshed access token")
             self._change_state(AuthState.ACCESS_TOKEN_REFRESHED)

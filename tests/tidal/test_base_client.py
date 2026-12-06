@@ -5,12 +5,13 @@ from typing import Any
 
 from aiohttp import ClientResponseError, ClientSession
 
+from tests.fakes import FakeClock
 from tidalidarr.tidal.client import TidalClient
 from tidalidarr.tidal.models import AuthState, TidalConfig, TidalToken
 
 
 def _client(session: ClientSession) -> TidalClient:
-    return TidalClient(TidalConfig(client_id="id", client_secret="secret"), session)  # noqa: S106
+    return TidalClient(TidalConfig(client_id="id", client_secret="secret"), session, clock=FakeClock())  # noqa: S106
 
 
 def _run_ensure(*, access_token_valid: bool, subscribed: bool = True) -> tuple[AuthState, list[str]]:
@@ -87,7 +88,7 @@ def test_the_real_refresh_path_reaches_logged_in(tmp_path: Path) -> None:
     async def run() -> tuple[AuthState, str]:
         async with ClientSession() as session:
             config = TidalConfig(client_id="id", client_secret="secret", token_path=tmp_path / "token.json")  # noqa: S106
-            client = TidalClient(config, session)
+            client = TidalClient(config, session, clock=FakeClock())
             client._token = TidalToken(**TOKEN)  # noqa: SLF001
             client._auth_state = AuthState.TOKEN_PRESENT  # noqa: SLF001
 
@@ -124,15 +125,12 @@ TOKEN = {
 
 
 def test_a_401_mid_run_refreshes_the_token_and_retries(tmp_path: Path) -> None:
+    clock = FakeClock()
+
     async def run() -> tuple[AuthState, list[str]]:
         async with ClientSession() as session:
-            config = TidalConfig(
-                client_id="id",
-                client_secret="secret",  # noqa: S106
-                token_path=tmp_path / "token.json",
-                sleep_between_requests=0.01,
-            )
-            client = TidalClient(config, session)
+            config = TidalConfig(client_id="id", client_secret="secret", token_path=tmp_path / "token.json")  # noqa: S106
+            client = TidalClient(config, session, clock=clock)
             client._token = TidalToken(**TOKEN)  # noqa: SLF001
             client._auth_state = AuthState.LOGGED_IN  # noqa: SLF001
             calls: list[str] = []
@@ -160,3 +158,5 @@ def test_a_401_mid_run_refreshes_the_token_and_retries(tmp_path: Path) -> None:
     state, calls = asyncio.run(run())
     assert state is AuthState.LOGGED_IN
     assert calls == ["search:expired", "sessions:expired", "refresh", "sessions:fresh", "search:fresh"]
+    assert len(clock.slept) == 4
+    assert all(1.6 <= seconds <= 2.4 for seconds in clock.slept)

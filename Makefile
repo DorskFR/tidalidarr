@@ -3,7 +3,9 @@ PYTHON ?= ./venv/bin/python
 APP ?= tidalidarr
 TESTS ?= tests
 REPOSITORY_URL ?= ghcr.io/dorskfr/$(APP)
-IMAGE_TAG ?= latest
+VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+IMAGE_TAG ?= $(VERSION)
+TRIVY_IMAGE := aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 
 setup:
 	python -m venv venv
@@ -38,7 +40,6 @@ docker/build:
 	docker build \
 		--platform linux/amd64 \
 		--build-arg PROJECT_NAME=$(APP) \
-		--build-arg VERSION=$(IMAGE_TAG) \
 		--build-arg PYTHON_VERSION=$(shell cat .python-version | awk -F. '{print $$1"."$$2}') \
 		-t $(REPOSITORY_URL):$(IMAGE_TAG) \
 		-t $(REPOSITORY_URL):latest \
@@ -46,6 +47,13 @@ docker/build:
 
 docker/push:
 	docker push  $(REPOSITORY_URL):$(IMAGE_TAG)
+
+scan:  ## Trivy, pinned by digest, on the built image (OS and Python packages); any finding fails
+	mkdir -p tmp/scan
+	docker save -o tmp/scan/image.tar $(REPOSITORY_URL):$(IMAGE_TAG)
+	docker run --rm -v $(HOME)/.cache/trivy:/root/.cache/trivy -v $(CURDIR)/tmp/scan/image.tar:/image.tar:ro \
+		$(TRIVY_IMAGE) image --scanners vuln --list-all-pkgs --exit-code 1 --input /image.tar; \
+		status=$$?; rm -f tmp/scan/image.tar; exit $$status
 
 docker/run:
 	docker run --rm -it --name $(APP) $(REPOSITORY_URL):$(IMAGE_TAG)

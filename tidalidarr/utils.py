@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import re
 import unicodedata
@@ -6,6 +5,8 @@ from difflib import SequenceMatcher
 from random import randrange
 
 import pykakasi
+
+from tidalidarr.clock import Clock
 
 kks = pykakasi.kakasi()
 logger = logging.getLogger(__name__)
@@ -31,10 +32,10 @@ def contains_japanese(text: str) -> bool:
     return any(start <= char <= end for char in text for start, end in unicode_ranges)
 
 
-async def jitter_sleep(sleep_time: float) -> None:
+async def jitter_sleep(clock: Clock, sleep_time: float) -> None:
     random_time = randrange(int(sleep_time * 1000 * 0.8), int(sleep_time * 1000 * 1.2)) / 1000
     logger.info(f"😴 Sleeping {random_time:.2f} seconds")
-    await asyncio.sleep(random_time)
+    await clock.sleep(random_time)
 
 
 def normalize(text: str) -> str:

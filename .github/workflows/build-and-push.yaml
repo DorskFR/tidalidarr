@@ -20,6 +20,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GHCR_TOKEN }}
       - run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
+      - run: grep -qx "version = \"$VERSION\"" pyproject.toml
       - run: IMAGE_TAG=${{ env.VERSION }} make docker/build
+      - run: IMAGE_TAG=${{ env.VERSION }} make scan
       - run: IMAGE_TAG=${{ env.VERSION }} make docker/push
       - run: IMAGE_TAG=latest make docker/push

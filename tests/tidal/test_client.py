@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from aiohttp import ClientSession
 
+from tests.fakes import FakeClock
 from tidalidarr.tidal.client import TidalClient
 from tidalidarr.tidal.models import TidalAlbum, TidalConfig, TidalSearchResult
 
@@ -35,7 +36,7 @@ def _search(
     async def run() -> Path | None:
         async with ClientSession() as session:
             config = TidalConfig(client_id="id", client_secret="secret")  # noqa: S106
-            client = TidalClient(config, session)
+            client = TidalClient(config, session, clock=FakeClock())
             client._search = fake_search  # type: ignore[method-assign] # noqa: SLF001
             client.find_album = find_album  # type: ignore[method-assign, assignment]
             return await client.search("query")
@@ -67,3 +68,28 @@ def test_search_uses_album_from_search_results_when_present() -> None:
     folder = _search(_search_result(album.id, albums=[payload]), find_album)
 
     assert folder == album.folder
+
+
+def test_a_query_not_found_is_retried_after_the_check_interval() -> None:
+    clock = FakeClock()
+    queries: list[str] = []
+
+    async def fake_search(query: str, types: str | None = None, limit: int | None = None) -> TidalSearchResult:  # noqa: ARG001
+        queries.append(query)
+        return TidalSearchResult(albums={"items": []})
+
+    async def run() -> None:
+        async with ClientSession() as session:
+            config = TidalConfig(client_id="id", client_secret="secret", check_interval=3600)  # noqa: S106
+            client = TidalClient(config, session, clock=clock)
+            client._search = fake_search  # type: ignore[method-assign] # noqa: SLF001
+            assert await client.search("missing") is None
+            clock.advance(3599)
+            assert await client.search("missing") is None
+            assert queries == ["missing"]
+            clock.advance(1)
+            assert await client.search("missing") is None
+            assert queries == ["missing", "missing"]
+            assert client.get_queue_information().not_found == ["missing"]
+
+    asyncio.run(run())

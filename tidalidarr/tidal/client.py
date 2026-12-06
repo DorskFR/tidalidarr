@@ -2,13 +2,13 @@ import asyncio
 import logging
 import shutil
 import tempfile
-import time
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from pathlib import Path
 
 from aiohttp import ClientError, ClientSession
 
+from tidalidarr.clock import Clock
 from tidalidarr.grabs import GrabJob, GrabStatus, GrabStore
 from tidalidarr.tidal.base_client import TidalBaseClient
 from tidalidarr.tidal.models import (
@@ -41,14 +41,15 @@ class TidalClient(TidalBaseClient):
         grabs: GrabStore | None = None,
         *,
         track_ready: bool = True,
+        clock: Clock | None = None,
     ) -> None:
-        super().__init__(config, session)
+        super().__init__(config, session, clock)
         self._not_found: dict[str, float] = {}
         self._download_queue: asyncio.Queue[TidalAlbum] = asyncio.Queue()
         self._ready_queue: asyncio.Queue[Path] = asyncio.Queue()
         self._enqueued: set[int] = set()
         self._track_ready = track_ready
-        self.grabs = grabs or GrabStore()
+        self.grabs = grabs or GrabStore(clock=self._clock)
 
     def get_queue_information(self) -> TidalQueueInformation:
         albums = list(self._download_queue._queue)  # type: ignore[attr-defined] # noqa: SLF001
@@ -119,6 +120,7 @@ class TidalClient(TidalBaseClient):
             and (self._config.download_path / album.folder).exists()
         ):
             return existing
+        now = self._clock.now()
         job = self.grabs.put(
             GrabJob(
                 id=job_id,
@@ -126,6 +128,8 @@ class TidalClient(TidalBaseClient):
                 title=album.full_title,
                 artist=album.artist,
                 tracks_total=album.number_of_tracks,
+                created_at=now,
+                updated_at=now,
             )
         )
         self._download_queue.put_nowait(album)
@@ -171,13 +175,16 @@ class TidalClient(TidalBaseClient):
         - If found an Album in the search result we try to download it
         - If successful, return the path where the Album was saved
         """
-        if query in self._not_found and (time.time() - self._not_found[query]) < self._config.check_interval:
+        if (
+            query in self._not_found
+            and (self._clock.now().timestamp() - self._not_found[query]) < self._config.check_interval
+        ):
             return None
 
         search_result = await self._search(query)
         if not (album_id := search_result.top_hit_id):
             logging.warning(f"Could not find an album for: {query}")
-            self._not_found[query] = time.time()
+            self._not_found[query] = self._clock.now().timestamp()
             return None
 
         if query in self._not_found:
@@ -354,5 +361,5 @@ class TidalClient(TidalBaseClient):
             shutil.move(temp_file.name, file_path)
             logger.info(f"📥 Saved {file_path}")
 
-        await jitter_sleep(self._config.sleep_between_downloads)
+        await jitter_sleep(self._clock, self._config.sleep_between_downloads)
         return file_path

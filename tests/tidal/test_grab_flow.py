@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from aiohttp import ClientSession
 
+from tests.fakes import FakeClock
 from tidalidarr.grabs import GrabStatus, GrabStore
 from tidalidarr.tidal.client import TidalClient
 from tidalidarr.tidal.models import TidalAlbum, TidalConfig, TidalSearchResult, TidalStream, TidalTrack
@@ -28,20 +29,25 @@ def _run(test: Callable[[TidalClient], Awaitable[None]], tmp_path: Path, **confi
                 client_id="id",
                 client_secret="secret",  # noqa: S106
                 download_path=tmp_path,
-                sleep_between_downloads=0,
                 **config,
             )
-            await test(TidalClient(settings, session, GrabStore(tmp_path / "grabs.json")))
+            clock = FakeClock()
+            await test(TidalClient(settings, session, GrabStore(tmp_path / "grabs.json", clock), clock=clock))
 
     asyncio.run(run())
 
 
 async def _until(predicate: Callable[[], bool]) -> None:
-    async def poll() -> None:
-        while not predicate():  # noqa: ASYNC110
-            await asyncio.sleep(0.01)
+    for _ in range(1000):
+        if predicate():
+            return
+        await asyncio.sleep(0)
+    pytest.fail("condition never reached")
 
-    await asyncio.wait_for(poll(), timeout=2)
+
+async def _settle() -> None:
+    for _ in range(100):
+        await asyncio.sleep(0)
 
 
 def _status(client: TidalClient, job_id: str) -> GrabStatus | None:
@@ -136,7 +142,7 @@ def test_cancelled_queued_grab_is_skipped(tmp_path: Path) -> None:
         assert cancelled.status is GrabStatus.CANCELLED
         worker = asyncio.create_task(client.process_queue())
         await _until(lambda: client.get_queue_information().albums_count == 0)
-        await asyncio.sleep(0.05)
+        await _settle()
         worker.cancel()
         assert _status(client, str(album.id)) is GrabStatus.CANCELLED
 
@@ -186,7 +192,7 @@ def test_cancel_mid_download_removes_written_tracks(tmp_path: Path) -> None:
         client.grab(album)
         worker = asyncio.create_task(client.process_queue())
         await _until(lambda: client.get_queue_information().albums_count == 0)
-        await asyncio.sleep(0.05)
+        await _settle()
         worker.cancel()
 
         job = client.grabs.get(str(album.id))
@@ -285,7 +291,7 @@ def test_a_regrabbed_album_is_downloaded_once(tmp_path: Path) -> None:
         client.grab(album)
         worker = asyncio.create_task(client.process_queue())
         await _until(lambda: client.get_queue_information().albums_count == 0)
-        await asyncio.sleep(0.05)
+        await _settle()
         worker.cancel()
 
         assert _status(client, str(album.id)) is GrabStatus.COMPLETED

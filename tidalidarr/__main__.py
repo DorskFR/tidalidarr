@@ -1,6 +1,5 @@
 import asyncio
 import contextlib
-import json
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -16,19 +15,21 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Route
 
-from tidalidarr import api
+from tidalidarr import api, logs
+from tidalidarr.clock import Clock, SystemClock
 from tidalidarr.grabs import GrabStore
 from tidalidarr.lidarr.client import LidarrClient, LidarrConfig
 from tidalidarr.tidal.client import TidalClient
 from tidalidarr.tidal.models import TidalConfig
 from tidalidarr.utils import USER_AGENT, contains_japanese, romanize
+from tidalidarr.version import VERSION
 
-logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(levelname)s %(message)s")
+logs.configure(os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger(__name__)
 
 sentry_sdk.init(
     dsn=os.getenv("SENTRY_DSN"),
-    release=f"tidalidarr@v{os.getenv('IMAGE_VERSION', 'latest')}",
+    release=f"tidalidarr@{VERSION}",
     environment=os.getenv("SENTRY_ENVIRONMENT", "development"),
     sample_rate=1.0,
     enable_tracing=True,
@@ -54,16 +55,21 @@ async def lifespan(_app: Starlette) -> AsyncIterator[State]:
         if lidarr_config.enabled and not lidarr_config.api_key:
             raise RuntimeError("LIDARR_API_KEY is required unless LIDARR_ENABLED=false")
         api_config = api.ApiConfig()
+        clock = SystemClock()
         tidal_client = TidalClient(
-            tidal_config, session, GrabStore(tidal_config.grabs_path), track_ready=lidarr_config.enabled
+            tidal_config,
+            session,
+            GrabStore(tidal_config.grabs_path, clock),
+            track_ready=lidarr_config.enabled,
+            clock=clock,
         )
         lidarr_client = LidarrClient(lidarr_config, session) if lidarr_config.enabled else None
         task_handles = {
-            asyncio.create_task(keep_logged_in(tidal_client)),
+            asyncio.create_task(keep_logged_in(tidal_client, clock)),
             asyncio.create_task(tidal_client.process_queue()),
         }
         if lidarr_client:
-            task_handles.add(asyncio.create_task(periodic_check(tidal_client, lidarr_client)))
+            task_handles.add(asyncio.create_task(periodic_check(tidal_client, lidarr_client, clock)))
         else:
             logger.info("Lidarr sync disabled")
         if not api_config.api_key:
@@ -82,7 +88,7 @@ async def lifespan(_app: Starlette) -> AsyncIterator[State]:
                     handle.cancel()
 
 
-async def keep_logged_in(tidal_client: TidalClient) -> None:
+async def keep_logged_in(tidal_client: TidalClient, clock: Clock) -> None:
     resumed = False
     while True:
         if not tidal_client.is_logged_in:
@@ -96,17 +102,17 @@ async def keep_logged_in(tidal_client: TidalClient) -> None:
                 await tidal_client.resume_pending()
             except Exception:
                 logger.exception("Resuming pending grabs failed")
-        await asyncio.sleep(60)
+        await clock.sleep(60)
 
 
-async def periodic_check(tidal_client: TidalClient, lidarr_client: LidarrClient) -> None:
+async def periodic_check(tidal_client: TidalClient, lidarr_client: LidarrClient, clock: Clock) -> None:
     while True:
         try:
             logger.info("Checking all missing albums")
             async for query in lidarr_client.get_missing_albums():
                 if not (await tidal_client.search(query)) and contains_japanese(query):
                     await tidal_client.search(romanize(query))
-                # Let's nest this so that we try to import often instead of waiting for all downloads to be processed
+                # import as albums land, not after the whole batch
                 async for path in tidal_client.get_ready_paths():
                     await lidarr_client.trigger_import(path)
                     await lidarr_client.manual_import(path)
@@ -116,7 +122,7 @@ async def periodic_check(tidal_client: TidalClient, lidarr_client: LidarrClient)
             logger.exception("There was an error during periodic check")
         finally:
             logger.info("Finished periodic check, sleeping 60 seconds")
-            await asyncio.sleep(60)
+            await clock.sleep(60)
 
 
 async def healthz(request: Request) -> PlainTextResponse:
@@ -128,13 +134,17 @@ async def healthz(request: Request) -> PlainTextResponse:
     )
 
 
+async def version(_request: Request) -> JSONResponse:
+    return JSONResponse({"version": VERSION})
+
+
 async def index(_request: Request) -> PlainTextResponse:
     return PlainTextResponse(content="Hello!")
 
 
 async def queue_info(request: Request) -> JSONResponse:
     queue_information = request.state.tidal_client.get_queue_information()
-    return JSONResponse(content=json.loads(queue_information.json()))
+    return JSONResponse(content=queue_information.model_dump(mode="json"))
 
 
 async def auth(request: Request) -> PlainTextResponse:
@@ -160,6 +170,7 @@ async def get_album(request: Request) -> JSONResponse:
 app = Starlette(
     routes=[
         Route("/healthz", endpoint=healthz, methods=["GET"]),
+        Route("/version", endpoint=version, methods=["GET"]),
         Route("/auth", endpoint=auth, methods=["GET"]),
         Route("/album/{album_id}", endpoint=get_album, methods=["GET"]),
         Route("/queue", endpoint=queue_info, methods=["GET"]),
@@ -184,4 +195,4 @@ app = Starlette(
 
 if __name__ == "__main__":
     with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
-        uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("TIDALIDARR_UVICORN_PORT", "8000")))
+        uvicorn.run(app, host="0.0.0.0", log_config=None, port=int(os.getenv("TIDALIDARR_UVICORN_PORT", "8000")))
