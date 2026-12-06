@@ -4,3 +4,4 @@ venv
 token.json
 __pycache__
 .qa/
+tmp/

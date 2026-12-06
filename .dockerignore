@@ -1,0 +1,5 @@
+*
+!requirements.txt
+!pyproject.toml
+!tidalidarr/
+**/__pycache__
