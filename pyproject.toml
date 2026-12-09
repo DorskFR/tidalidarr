@@ -1,6 +1,6 @@
 [project]
 name = "tidalidarr"
-version = "0.3.0"
+version = "0.3.1"
 description = "Downloads the albums Lidarr is missing from Tidal, and serves a search and grab API for other media managers."
 license = "MIT"
 requires-python = ">=3.12"
