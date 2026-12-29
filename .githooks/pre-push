@@ -1,4 +1,0 @@
-#!/bin/sh
-set -eu
-make lint
-make test options=-q

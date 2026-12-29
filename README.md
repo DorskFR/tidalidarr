@@ -87,7 +87,7 @@ make lint test
 make run
 ```
 
-Git hooks live in `.githooks/`.
+The checks at a commit and a push are listed in `kihon.toml`; [kihon](https://github.com/DorskFR/kihon) runs them.
 
 ## License
 

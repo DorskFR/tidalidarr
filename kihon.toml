@@ -1,7 +1,13 @@
-#!/bin/sh
-set -eu
+gate = ["make lint", "make test options=-q"]
+
+[[run]]
+name = "ruff"
+on = "pre-commit"
+when = ["*.py"]
+command = '''
 PYTHON=${PYTHON:-./venv/bin/python}
 files=$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
 [ -n "$files" ] || exit 0
 echo "$files" | xargs "$PYTHON" -m ruff check
 echo "$files" | xargs "$PYTHON" -m ruff format --check
+'''
