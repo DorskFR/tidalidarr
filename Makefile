@@ -54,6 +54,12 @@ scan:  ## Trivy, pinned by digest, on the built image (OS and Python packages); 
 	docker run --rm -v $(HOME)/.cache/trivy:/root/.cache/trivy -v $(CURDIR)/tmp/scan/image.tar:/image.tar:ro \
 		$(TRIVY_IMAGE) image --scanners vuln --list-all-pkgs --exit-code 1 --input /image.tar; \
 		status=$$?; rm -f tmp/scan/image.tar; exit $$status
+	@$(MAKE) -s scan/list-age
+
+scan/list-age:  ## Tell an old vulnerability list: Trivy takes it without a word and finds nothing newer in it
+	@day=$$(sed -n 's/.*"UpdatedAt":"\([^T]*\).*/\1/p' $(HOME)/.cache/trivy/db/metadata.json); \
+		age=$$((($$(date +%s) - $$(date -d "$$day" +%s)) / 86400)); \
+		[ $$age -lt 2 ] || echo "WARNING: vulnerability list $$age days old ($$day): what became known since then is not found" >&2
 
 docker/run:
 	docker run --rm -it --name $(APP) $(REPOSITORY_URL):$(IMAGE_TAG)
